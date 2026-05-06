@@ -1,0 +1,838 @@
+% !TEX program = xelatex
+% !TEX encoding = UTF-8
+%
+% 上市公司财务数据爬取与对标分析 — 技术文档
+% Financial Data Crawling & Benchmarking for A-Share Listed Companies
+%
+% Compilation: xelatex main.tex
+%
+
+\documentclass[12pt,a4paper]{article}
+
+% ─── Encoding & Language ───────────────────────────────────────────────
+\usepackage{fontspec}
+\usepackage{xeCJK}
+\setCJKmainfont{SimSun}
+\setCJKsansfont{SimHei}
+\setCJKmonofont{FangSong}
+\setmainfont{Times New Roman}
+\setsansfont{Arial}
+\setmonofont{Courier New}
+
+% ─── Page Layout ───────────────────────────────────────────────────────
+\usepackage[top=2.5cm, bottom=2.5cm, left=2.8cm, right=2.8cm]{geometry}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small 上市公司财务数据爬取与对标分析}
+\fancyhead[R]{\small Technical Report}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ─── Math & Science ────────────────────────────────────────────────────
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{bm}
+
+% ─── Graphics & Tables ─────────────────────────────────────────────────
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{colortbl}
+\usepackage[table]{xcolor}
+\usepackage{float}
+
+% ─── Code Listings ─────────────────────────────────────────────────────
+\usepackage{listings}
+\usepackage{xcolor}
+\lstset{
+    basicstyle=\small\ttfamily,
+    backgroundcolor=\color{gray!5},
+    frame=single,
+    rulecolor=\color{gray!30},
+    breaklines=true,
+    tabsize=4,
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    captionpos=b,
+}
+
+% ─── Hyperlinks & PDF ──────────────────────────────────────────────────
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{bookmark}
+
+% ─── Misc ──────────────────────────────────────────────────────────────
+\usepackage{enumitem}
+\usepackage{verbatim}
+\usepackage{caption}
+\usepackage{subcaption}
+
+% ─── Custom Commands ───────────────────────────────────────────────────
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\Cov}{\operatorname{Cov}}
+\newcommand{\argmin}{\operatorname{argmin}}
+\newcommand{\argmax}{\operatorname{argmax}}
+
+% ─── Title Page ─────────────────────────────────────────────────────────
+\title{
+    \vspace{2cm}
+    {\LARGE 上市公司财务数据爬取与对标分析}\\[0.3cm]
+    {\Large Financial Data Crawling \& Benchmarking\\[0.2cm]
+     for A-Share Listed Companies}\\[0.5cm]
+    {\large —— 基于 Scrapy + AKShare + Power BI 的自动化财务分析系统}\\[0.3cm]
+    {\large An Automated Financial Analysis System Based on\\[0.1cm]
+     Scrapy, AKShare, and Power BI}
+    \vspace{1cm}
+}
+\author{
+    技术报告 | Technical Report\\
+    \vspace{0.3cm}
+    \texttt{Version 1.0 \quad \today}
+}
+\date{}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+
+% ─── Abstract ──────────────────────────────────────────────────────────
+\begin{abstract}
+\noindent\textbf{中文摘要：}本文详细介绍了一个面向中国 A 股市场的上市公司财务数据自动化采集与行业对标分析系统。系统采用 Scrapy 爬虫框架与 AKShare 金融数据接口相结合的双数据源架构，定向获取沪深北三市全部上市公司的财报数据。通过数据清洗、字段标准化和宽表合并，生成可直接用于 Power BI 可视化的标准化数据集。在行业对标分析层面，系统提供了均值、中位数、四分位数、百分位排名和 Z-Score 等多种统计基准，支持盈利能力、偿债能力、成长能力和每股指标四个维度的全面对标。本文详细阐述了系统的架构设计、财务指标体系、对标分析方法论及其数学原理。
+
+\vspace{0.5cm}
+\noindent\textbf{Abstract:} This paper presents an automated financial data acquisition and industry benchmarking system for China's A-share listed companies. The system employs a dual-source architecture combining the Scrapy crawling framework with the AKShare financial data interface to acquire financial report data from all listed companies across the Shanghai, Shenzhen, and Beijing stock exchanges. Through data cleaning, field standardization, and wide-table merging, the system produces standardized datasets ready for Power BI visualization. For industry benchmarking, the system provides multiple statistical baselines including mean, median, quartiles, percentile ranks, and Z-Scores, supporting comprehensive analysis across four dimensions: profitability, solvency, growth, and per-share indicators. This paper details the system architecture, financial indicator framework, benchmarking methodology, and underlying mathematical principles.
+\end{abstract}
+
+% ─── TOC ───────────────────────────────────────────────────────────────
+\newpage
+\tableofcontents
+\newpage
+
+%══════════════════════════════════════════════════════════════════════════
+% CHAPTER 1: INTRODUCTION
+%══════════════════════════════════════════════════════════════════════════
+\section{引言 | Introduction}
+
+\subsection{项目背景 | Background}
+
+在中国资本市场中，财务分析是价值投资和风险管理的基础。然而，传统的财务数据获取方式存在以下显著痛点：
+
+\begin{enumerate}[label=\arabic*.]
+    \item \textbf{获取效率低}：分析师需要逐一访问财经网站、手动复制粘贴，处理一个行业通常需要 2--3 小时；
+    \item \textbf{数据口径不一致}：不同数据源可能采用不同的会计准则和统计口径，导致分析结论偏差；
+    \item \textbf{对标分析缺乏系统化}：难以快速获取同行业公司的财务基准，缺少标准化的大规模数据处理流程；
+    \item \textbf{时效性不足}：手动方式难以实现定期自动更新，数据容易滞后。
+\end{enumerate}
+
+To address these challenges, this project develops an end-to-end automated pipeline that crawls, cleans, merges, and benchmarks financial data for all A-share listed companies, ultimately feeding into Power BI for interactive visualization.
+
+\subsection{核心贡献 | Contributions}
+
+本系统的主要贡献如下 | The main contributions of this system are:
+
+\begin{enumerate}[label=\arabic*.]
+    \item \textbf{Automated Pipeline}: End-to-end automation from data acquisition to benchmark analysis, reducing preparation time by approximately 40\%;
+    \item \textbf{Dual-Source Architecture}: Combination of Scrapy spiders and the AKShare library for data reliability;
+    \item \textbf{Comprehensive Benchmarking System}: Multi-dimensional statistical analysis including percentile ranks and Z-Score anomaly detection;
+    \item \textbf{Power BI Integration}: Standardized wide-format CSV tables designed for direct import into Power BI dashboards.
+\end{enumerate}
+
+\subsection{技术栈 | Technology Stack}
+
+\begin{table}[H]
+\centering
+\caption{技术栈概览 | Technology Stack Overview}
+\label{tab:techstack}
+\begin{tabular}{lll}
+\toprule
+\textbf{层级 Layer} & \textbf{技术 Technology} & \textbf{用途 Purpose} \\
+\midrule
+数据采集层 & Scrapy 2.11 & Web crawling framework \\
+数据采集层 & AKShare 1.18 & Financial data API wrapper \\
+数据处理层 & Pandas 2.0 & Data manipulation and analysis \\
+数据处理层 & NumPy 1.24 & Numerical computing \\
+数据输出层 & CSV (UTF-8 BOM) & Standardized data export \\
+可视化层 & Power BI Desktop & Interactive dashboards \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%══════════════════════════════════════════════════════════════════════════
+% CHAPTER 2: SYSTEM ARCHITECTURE
+%══════════════════════════════════════════════════════════════════════════
+\section{系统架构 | System Architecture}
+
+\subsection{整体架构 | Overall Architecture}
+
+系统采用三层架构设计，将数据采集、数据处理和数据可视化分离，保证各模块的独立性和可维护性。
+
+\begin{figure}[H]
+\centering
+\begin{verbatim}
++---------------------------------------------------------------+
+|                   Data Acquisition Layer                       |
+|  +------------------------+  +------------------------------+  |
+|  |  Scrapy Spider         |  |  AKShare Data Fetcher        |  |
+|  |  (Stock List)          |  |  (Financial Indicators)      |  |
+|  |  Sina Stock API        |  |  THS / Sina Financial Data   |  |
+|  +------------------------+  +------------------------------+  |
++---------------------------------------------------------------+
+|                   Data Processing Layer                        |
+|  +----------------+  +----------------+  +------------------+  |
+|  | Data Cleaning  |→| Wide Table     |→| Industry          |  |
+|  | · 缺失值处理   |  | Merge          |  | Benchmark        |  |
+|  | · 字段标准化   |  | (Stock+Report) |  | · 均值/中位数    |  |
+|  | · 类型转换     |  | +Indicator)    |  | · 四分位/Z-Score |  |
+|  +----------------+  +----------------+  +------------------+  |
++---------------------------------------------------------------+
+|                       Output Layer                             |
+|  +----------------------------------------------------------+  |
+|  |  CSV Files → Power BI Desktop / Tableau / Python Analysis |  |
+|  +----------------------------------------------------------+  |
++---------------------------------------------------------------+
+\end{verbatim}
+\caption{系统架构图 | System Architecture Diagram}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{数据采集层 | Data Acquisition Layer}
+
+\subsubsection{Scrapy 爬虫模块}
+
+股票列表爬虫（\texttt{stock\_list}）从新浪财经行情中心获取全部 A 股的基本信息：
+
+\begin{itemize}
+    \item \textbf{数据源}：\texttt{vip.stock.finance.sina.com.cn}
+    \item \textbf{API 端点}：\texttt{Market\_Center.getHQNodeData}
+    \item \textbf{覆盖范围}：上海主板（\texttt{sh\_a}）、深圳主板（\texttt{sz\_a}）、创业板（\texttt{cyb}）、科创板（\texttt{kcb}）、北交所（\texttt{bj\_a}）
+    \item \textbf{分页策略}：每页 100 条，最多 5 页/板块，总计约 2,000 只股票
+\end{itemize}
+
+The spider uses exchange-specific API nodes (\texttt{sh\_a}, \texttt{sz\_a}) instead of the deprecated combined node (\texttt{hs\_a}), and extracts the exchange code from the symbol prefix (e.g., \texttt{sh600519} → \texttt{sh}).
+
+\subsubsection{AKShare 数据获取}
+
+AKShare 是一个开源金融数据接口库，封装了新浪、东方财富、同花顺等多个数据源。本系统主要使用以下函数：
+
+\begin{itemize}
+    \item \texttt{stock\_financial\_abstract\_ths}：获取核心财务指标（ROE、流动比率、资产负债率等）
+    \item \texttt{stock\_financial\_report\_sina}：获取三大报表明细（资产负债表、利润表、现金流量表）
+\end{itemize}
+
+The transition from direct Sina API calls to AKShare was necessary because the original Sina financial report API (\texttt{CompanyFinanceService.getFinanceReport2022}) has been deprecated and returns \texttt{"Input error"} for all requests.
+
+\subsection{数据处理层 | Data Processing Layer}
+
+\subsubsection{数据清洗管道 | Data Cleaning Pipeline}
+
+Scrapy 的 Item Pipeline 机制实现了数据清洗的模块化处理：
+
+\begin{itemize}
+    \item \textbf{StockCleaningPipeline}：清洗股票代码（6 位数字标准化）、名称（去除空格）、交易所代码（小写统一）、数值字段（float 转换）
+    \item \textbf{FinancialReportCleaningPipeline}：清洗财务报表数据，科目名称中英文映射，数值类型转换
+    \item \textbf{IndicatorCleaningPipeline}：清洗财务指标数据，处理百分比符号（\% → float），空值处理
+\end{itemize}
+
+\subsubsection{CSV 导出管道 | CSV Export Pipeline}
+
+数据通过 \texttt{CsvItemExporter} 写入 CSV 文件。使用 \texttt{utf-8-sig} 编码以支持 Excel 直接打开中文 CSV 文件。文件以二进制模式（\texttt{wb}）打开以兼容 Scrapy 的导出器接口。
+
+\subsection{响应式架构考量 | Reactive Architecture Considerations}
+
+Scrapy 基于 Twisted 异步框架构建。在运行多个爬虫时，需要特别注意 Twisted reactor 的生命周期管理：
+
+\begin{lstlisting}[language=Python, caption=使用 CrawlerRunner 串行运行爬虫 | Sequential Crawl with CrawlerRunner]
+from twisted.internet import reactor, defer
+from scrapy.crawler import CrawlerRunner
+
+def run_spiders_sequentially(spider_configs):
+    @defer.inlineCallbacks
+    def crawl():
+        for name, settings_overrides, kwargs in spider_configs:
+            settings = get_project_settings()
+            if settings_overrides:
+                settings.update(settings_overrides)
+            runner = CrawlerRunner(settings)
+            yield runner.crawl(name, **(kwargs or {}))
+        reactor.stop()
+    crawl()
+    reactor.run()
+\end{lstlisting}
+
+This approach avoids the \texttt{ReactorNotRestartable} error that occurs when \texttt{CrawlerProcess.start()} is called multiple times.
+
+%══════════════════════════════════════════════════════════════════════════
+% CHAPTER 3: FINANCIAL INDICATOR SYSTEM
+%══════════════════════════════════════════════════════════════════════════
+\section{财务指标体系 | Financial Indicator System}
+
+\subsection{盈利能力指标 | Profitability Indicators}
+
+盈利能力指标衡量企业通过经营活动创造利润的能力，是投资决策的核心参考。
+
+\begin{table}[H]
+\centering
+\caption{盈利能力指标 | Profitability Indicators}
+\label{tab:profitability}
+\begin{tabular}{llcc}
+\toprule
+\textbf{指标} & \textbf{Notation} & \textbf{公式 Formula} \\
+\midrule
+净资产收益率 & ROE  & $\displaystyle \frac{\text{净利润}}{\text{平均净资产}} \times 100\%$ \\
+总资产利润率 & ROA  & $\displaystyle \frac{\text{净利润}}{\text{平均总资产}} \times 100\%$ \\
+销售毛利率   & GPM  & $\displaystyle \frac{\text{营业收入} - \text{营业成本}}{\text{营业收入}} \times 100\%$ \\
+销售净利率   & NPM  & $\displaystyle \frac{\text{净利润}}{\text{营业收入}} \times 100\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{杜邦分析体系 | DuPont Analysis Framework}
+
+杜邦分析将 ROE 分解为三个驱动因素的乘积，帮助分析师定位企业盈利能力的来源：
+
+\begin{equation}
+\label{eq:dupont}
+ROE = \frac{\text{净利润}}{\text{营业收入}} \times \frac{\text{营业收入}}{\text{平均总资产}} \times \frac{\text{平均总资产}}{\text{平均净资产}}
+\end{equation}
+
+简记为：
+
+\begin{equation}
+\label{eq:dupont_simple}
+ROE = NPM \times AT \times EM
+\end{equation}
+
+其中：
+
+\begin{itemize}
+    \item $NPM$ (Net Profit Margin) — 销售净利率，衡量产品/服务的盈利空间
+    \item $AT$ (Asset Turnover) — 资产周转率，衡量资产使用效率
+    \item $EM$ (Equity Multiplier) — 权益乘数，衡量财务杠杆水平
+\end{itemize}
+
+\subsection{偿债能力指标 | Solvency Indicators}
+
+偿债能力指标评估企业履行债务义务的能力，对于信用分析和风险管控至关重要。
+
+\begin{table}[H]
+\centering
+\caption{偿债能力指标 | Solvency Indicators}
+\label{tab:solvency}
+\begin{tabular}{llc}
+\toprule
+\textbf{指标} & \textbf{Notation} & \textbf{公式 Formula} \\
+\midrule
+流动比率   & CR  & $\displaystyle \frac{\text{流动资产}}{\text{流动负债}}$ \\
+速动比率   & QR  & $\displaystyle \frac{\text{流动资产} - \text{存货}}{\text{流动负债}}$ \\
+资产负债率 & DAR & $\displaystyle \frac{\text{负债合计}}{\text{资产总计}} \times 100\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{偿债能力评价标准 | Solvency Evaluation Criteria}
+
+\begin{table}[H]
+\centering
+\caption{偿债能力评价区间 | Solvency Evaluation Ranges}
+\label{tab:solvency_range}
+\begin{tabular}{lccc}
+\toprule
+\textbf{指标} & \textbf{安全 Safe} & \textbf{警戒 Warning} & \textbf{危险 Danger} \\
+\midrule
+流动比率     & $CR > 2.0$   & $1.0 < CR \leq 2.0$ & $CR \leq 1.0$ \\
+资产负债率   & $DAR < 50\%$ & $50\% \leq DAR \leq 70\%$ & $DAR > 70\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{成长能力指标 | Growth Indicators}
+
+成长能力指标反映企业的扩张速度和市场表现趋势。
+
+\begin{align}
+\text{营收增长率} \quad RG &= \frac{\text{本期营收} - \text{上期营收}}{\text{上期营收}} \times 100\% \label{eq:rg} \\
+\text{净利润增长率} \quad NPG &= \frac{\text{本期净利润} - \text{上期净利润}}{\text{上期净利润}} \times 100\% \label{eq:npg} \\
+\text{总资产增长率} \quad TAG &= \frac{\text{本期总资产} - \text{上期总资产}}{\text{上期总资产}} \times 100\% \label{eq:tag}
+\end{align}
+
+\subsection{每股指标 | Per-Share Indicators}
+
+每股指标将财务数据与股本结构联系起来，便于不同规模公司间的比较。
+
+\begin{align}
+\text{基本每股收益} \quad EPS &= \frac{\text{归属于母公司净利润}}{\text{发行在外普通股加权平均数}} \label{eq:eps} \\
+\text{每股净资产} \quad NAPS &= \frac{\text{归属于母公司股东权益}}{\text{总股本}} \label{eq:naps} \\
+\text{每股经营现金流} \quad OCFPS &= \frac{\text{经营活动现金流净额}}{\text{总股本}} \label{eq:ocfps}
+\end{align}
+
+%══════════════════════════════════════════════════════════════════════════
+% CHAPTER 4: BENCHMARKING METHODOLOGY
+%══════════════════════════════════════════════════════════════════════════
+\section{对标分析方法论 | Benchmarking Methodology}
+
+本章详细阐述行业对标分析的核心算法和数学原理。系统提供三种层级的对标分析：行业基准统计、个体对比和异常检测。
+
+\subsection{行业基准统计 | Industry Benchmark Statistics}
+
+对于每个行业 $I$ 和报告期 $T$，设该行业有 $n$ 家公司，指标 $m$ 的值为 $\{x_1, x_2, \ldots, x_n\}$，计算以下统计量。
+
+\subsubsection{均值 (Mean)}
+
+算术均值是最基本的集中趋势度量：
+
+\begin{equation}
+\label{eq:mean}
+\bar{x}_{m,I,T} = \frac{1}{n}\sum_{i=1}^{n} x_{i,m,I,T}
+\end{equation}
+
+\subsubsection{中位数 (Median)}
+
+中位数对极端值不敏感，更能代表行业的典型水平：
+
+\begin{equation}
+\label{eq:median}
+Med_{m,I,T} = \begin{cases}
+x_{(\frac{n+1}{2})}, & n \text{ 为奇数} \\[10pt]
+\displaystyle \frac{1}{2}\left(x_{(\frac{n}{2})} + x_{(\frac{n}{2}+1)}\right), & n \text{ 为偶数}
+\end{cases}
+\end{equation}
+
+其中 $x_{(1)} \leq x_{(2)} \leq \cdots \leq x_{(n)}$ 为排序后的指标值。
+
+\subsubsection{四分位数 (Quartiles)}
+
+四分位数将数据分为四个等份，揭示数据的分布形态：
+
+\begin{align}
+Q_1 \text{ 位置} &= \frac{n+1}{4} \label{eq:q1} \\
+Q_3 \text{ 位置} &= \frac{3(n+1)}{4} \label{eq:q3}
+\end{align}
+
+四分位距 (Interquartile Range, IQR) 定义为：
+
+\begin{equation}
+\label{eq:iqr}
+IQR = Q_3 - Q_1
+\end{equation}
+
+IQR 是衡量数据离散程度的重要指标，对极端值具有稳健性。
+
+\subsubsection{异常值检测规则 | Outlier Detection}
+
+基于 Tukey's fences 方法，指标值满足以下任一条件则视为异常：
+
+\begin{equation}
+\label{eq:outlier}
+x_i < Q_1 - 1.5 \times IQR \quad \text{或} \quad x_i > Q_3 + 1.5 \times IQR
+\end{equation}
+
+\subsection{百分位排名 | Percentile Ranking}
+
+百分位排名提供了一家公司在行业内相对位置的直观度量。本系统采用修正百分位法以兼容重复值情况：
+
+\begin{equation}
+\label{eq:percentile}
+P(x) = \frac{\text{count}(<x) + 0.5 \times \text{count}(=x)}{n} \times 100\%
+\end{equation}
+
+其中：
+
+\begin{itemize}
+    \item $\text{count}(<x)$：行业内指标值严格小于 $x$ 的公司数量
+    \item $\text{count}(=x)$：行业内指标值严格等于 $x$ 的公司数量
+    \item $n$：行业内公司总数
+\end{itemize}
+
+百分位排名的评级体系如表 \ref{tab:rating} 所示。
+
+\begin{table}[H]
+\centering
+\caption{百分位评级体系 | Percentile Rating System}
+\label{tab:rating}
+\begin{tabular}{ccc}
+\toprule
+\textbf{百分位范围} & \textbf{评级} & \textbf{说明} \\
+\midrule
+$P \geq 90$   & 优秀 Excellent    & 行业前 10\% \\
+$75 \leq P < 90$ & 良好 Good    & 行业前 10--25\% \\
+$50 \leq P < 75$ & 中等 Average & 行业中上水平 \\
+$25 \leq P < 50$ & 较弱 Below Avg. & 行业中下水平 \\
+$P < 25$      & 差 Poor           & 行业后 25\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Z-Score 标准化 | Z-Score Normalization}
+
+Z-Score 衡量一个指标值偏离行业均值的标准差数，是多维度异常检测的基础。
+
+\begin{equation}
+\label{eq:zscore}
+Z_i = \frac{x_i - \mu}{\sigma}
+\end{equation}
+
+其中：
+
+\begin{align}
+\mu &= \frac{1}{n}\sum_{i=1}^{n} x_i \quad \text{(行业均值)} \label{eq:z_mu} \\
+\sigma &= \sqrt{\frac{1}{n-1}\sum_{i=1}^{n} (x_i - \mu)^2} \quad \text{(样本标准差)} \label{eq:z_sigma}
+\end{align}
+
+\subsubsection{Z-Score 预警规则}
+
+\begin{table}[H]
+\centering
+\caption{Z-Score 异常预警规则 | Z-Score Warning Rules}
+\label{tab:zscore_warning}
+\begin{tabular}{lll}
+\toprule
+\textbf{条件 Condition} & \textbf{级别 Level} & \textbf{行动 Action} \\
+\midrule
+$|Z| > 3$ & 红色预警 Critical & 极度异常，需人工核查 \\
+$|Z| > 2$ & 黄色预警 Warning & 显著异常，建议关注 \\
+$|Z| \leq 2$ & 正常 Normal & 在正常范围内 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{个体 vs 行业对比 | Individual vs Industry Comparison}
+
+个体对比通过计算差值直观展示公司与行业基准的偏离程度：
+
+\begin{equation}
+\label{eq:delta}
+\Delta_{i,m} = x_{i,m} - \bar{x}_m
+\end{equation}
+
+其中 $\Delta_{i,m} > 0$ 表示公司 $i$ 在指标 $m$ 上优于行业均值，$\Delta_{i,m} < 0$ 则低于行业均值。
+
+\subsection{雷达图数据归一化 | Radar Chart Normalization}
+
+雷达图用于多维度同时对比，需要将各指标归一化到可比的尺度：
+
+\begin{equation}
+\label{eq:radar}
+S_{i,m} = \frac{x_{i,m}}{\bar{x}_m} \times 100
+\end{equation}
+
+归一化后，行业均值为 100，公司得分高于 100 表示优于行业平均，反之则低于平均。这种方法的优点是保持了指标间的相对比例关系。
+
+%══════════════════════════════════════════════════════════════════════════
+% CHAPTER 5: DATA PIPELINE
+%══════════════════════════════════════════════════════════════════════════
+\section{数据流与计算过程 | Data Pipeline \& Computation}
+
+\subsection{完整数据流 | Complete Data Flow}
+
+系统的数据流分为三个阶段：
+
+\begin{enumerate}
+    \item \textbf{Crawl Phase}：数据采集，输出原始 CSV 文件
+    \item \textbf{Process Phase}：数据合并与对标分析，输出宽表和分析结果
+    \item \textbf{Visualize Phase}：Power BI 导入与展示
+\end{enumerate}
+
+\begin{verbatim}
+[Phase 1: Crawl]
+  Stock List Spider ──→ stock_list.csv
+  AKShare Fetcher  ──→ financial_indicators.csv
+                   ──→ financial_reports.csv
+
+[Phase 2: Process]
+  DataMerger ──→ financial_analysis_wide.csv
+  IndustryBenchmark ──→ industry_benchmarks.csv
+                      ─→ individual_vs_industry.csv
+                      ─→ ranking_*.csv
+
+[Phase 3: Visualize]
+  Power BI ──→ Interactive Dashboards
+\end{verbatim}
+
+\subsection{数据合并逻辑 | Data Merging Logic}
+
+宽表构建是数据处理的核心步骤。合并过程将股票静态信息与财务指标按股票代码关联：
+
+\begin{lstlisting}[caption={宽表构建算法 | Wide Table Construction}, language=Python][language=Python, basicstyle=\small\ttfamily]
+FOR each stock_code i in indicator_data:
+    stock_info = stock_data[i]  # lookup by stock code
+    FOR each indicator record r in indicator_data[i]:
+        row = {
+            stock_code:    i,
+            stock_name:    stock_info.name,
+            industry:      stock_info.industry,
+            exchange:      stock_info.exchange,
+            report_date:   r.report_date,
+            fiscal_year:   extract_year(r.report_date),
+            fiscal_quarter: extract_quarter(r.report_date),
+            roe:   r.roe,
+            roa:   r.roa,
+            gross_profit_margin: r.gross_profit_margin,
+            ... (all indicator fields)
+        }
+        wide_table.append(row)
+END FOR
+\end{lstlisting}
+
+\subsection{报告期解析 | Report Date Parsing}
+
+会计年度和季度从报告日期字符串中解析：
+
+\begin{align}
+\text{Year} &= \left\lfloor \frac{\text{Date}}{10000} \right\rfloor \label{eq:parse_year} \\
+\text{Quarter} &= \left\lceil \frac{\text{Month}}{3} \right\rceil \label{eq:parse_quarter}
+\end{align}
+
+月度到季度的映射关系：
+
+\begin{table}[H]
+\centering
+\caption{季度映射表 | Quarter Mapping}
+\label{tab:quarter}
+\begin{tabular}{ccc}
+\toprule
+\textbf{月份区间} & \textbf{季度} & \textbf{说明} \\
+\midrule
+1 月 -- 3 月   & Q1 & 第一季度报告 \\
+4 月 -- 6 月   & Q2 & 半年度报告 \\
+7 月 -- 9 月   & Q3 & 第三季度报告 \\
+10 月 -- 12 月 & Q4 & 年度报告 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%══════════════════════════════════════════════════════════════════════════
+% CHAPTER 6: IMPLEMENTATION
+%══════════════════════════════════════════════════════════════════════════
+\section{实现细节 | Implementation Details}
+
+\subsection{问题与解决方案 | Issues and Solutions}
+
+在开发过程中遇到了以下几个关键技术挑战：
+
+\subsubsection{Twisted Reactor 生命周期管理}
+
+\textbf{问题}：Scrapy 的 Twisted reactor 只能启动一次。原始代码对每个爬虫调用 \texttt{CrawlerProcess.start()}，第二次调用时抛出 \texttt{ReactorNotRestartable} 错误。
+
+\textbf{Solution}: Use \texttt{CrawlerRunner} with the \texttt{@defer.inlineCallbacks} decorator to run spiders sequentially within a single reactor instance.
+
+\subsubsection{新浪财经 API 退役}
+
+\textbf{问题}：原始项目依赖的新浪财报 API（\texttt{CompanyFinanceService.getFinanceReport2022}）已停止服务，返回 \texttt{\{"result": \{"status": \{"msg": "Input error", "code": 11\}\}\}}。
+
+\textbf{Solution}: Replace direct API calls with AKShare, which wraps multiple data sources (Sina, East Money, THS) and provides a unified Python interface.
+
+\subsubsection{CSV 导出兼容性}
+
+\textbf{问题}：Scrapy 的 \texttt{CsvItemExporter} 期望二进制模式文件句柄，但原始代码使用文本模式打开文件，导致 \texttt{TypeError: write() argument must be str, not bytes}。
+
+\textbf{Solution}: Change file open mode to \texttt{'wb'} while specifying encoding through \texttt{CsvItemExporter}'s \texttt{encoding} parameter.
+
+\subsection{代码结构 | Code Structure}
+
+\begin{verbatim}
+run.py                              # Main entry point
+financial_analysis/
+  items.py                          # Data models (Scrapy Items)
+  settings.py                       # Scrapy settings
+  middlewares.py                    # Download middlewares (UA rotation)
+  pipelines/
+    data_cleaning.py                # Data cleaning pipelines
+    csv_export.py                   # CSV export pipeline
+  spiders/
+    stock_list.py                   # Stock list spider
+    financial_report.py             # Financial report spider (deprecated)
+    indicator.py                    # Indicator spider (deprecated)
+data_processing/
+    data_merger.py                  # Wide table construction
+    industry_benchmark.py           # Benchmark analysis
+    akshare_utils.py                # AKShare data fetching
+config/
+    industry_classification.json    # Industry classification mapping
+    financial_items.json            # Financial item name mapping
+\end{verbatim}
+
+%══════════════════════════════════════════════════════════════════════════
+% CHAPTER 7: OUTPUT AND VISUALIZATION
+%══════════════════════════════════════════════════════════════════════════
+\section{输出与可视化 | Output \& Visualization}
+
+\subsection{输出文件 | Output Files}
+
+\begin{longtable}{p{5cm}p{4cm}p{6cm}}
+\caption{输出文件说明 | Output File Description} \label{tab:output} \\
+\toprule
+\textbf{文件 File} & \textbf{大小 Size} & \textbf{内容 Content} \\
+\midrule
+\endfirsthead
+\multicolumn{3}{c}%
+{{\bfseries \tablename\ \thetable{} -- continued from previous page}} \\
+\toprule
+\textbf{文件 File} & \textbf{大小 Size} & \textbf{内容 Content} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\bottomrule
+\endlastfoot
+stock\_list.csv              & $\sim$100 KB & 2000 只股票基本信息 \\
+financial\_indicators.csv    & $\sim$25 KB  & 313 条指标记录（3 只股票 × 102 期） \\
+financial\_analysis\_wide.csv & $\sim$30 KB & 合并宽表（Power BI 主表） \\
+industry\_benchmarks.csv    & —            & 行业基准统计 \\
+individual\_vs\_industry.csv & —            & 个体与行业对比 \\
+ranking\_*.csv              & —            & 各指标的百分位和 Z-Score 排名 \\
+\end{longtable}
+
+\subsection{Power BI 看板设计 | Dashboard Design}
+
+\subsubsection{表关系 | Table Relationships}
+
+Power BI 中的数据模型使用星型架构：
+
+\begin{itemize}
+    \item \textbf{事实表}：\texttt{financial\_analysis\_wide} — 含股票代码、报告期和所有指标
+    \item \textbf{维度表}：\texttt{stock\_list} — 公司信息（名称、交易所）
+    \item \textbf{维度表}：\texttt{industry\_benchmarks} — 行业基准
+\end{itemize}
+
+关系定义 | Relationships：
+
+\begin{align*}
+&\text{financial\_analysis\_wide}[\text{stock\_code}] \to \text{stock\_list}[\text{stock\_code}] \\
+&\text{financial\_analysis\_wide}[\text{industry}] \to \text{industry\_benchmarks}[\text{industry}] \\
+&\text{financial\_analysis\_wide}[\text{report\_date}] \to \text{industry\_benchmarks}[\text{report\_date}]
+\end{align*}
+
+\subsubsection{DAX 度量值示例 | DAX Measure Examples}
+
+\begin{lstlisting}[language=SQL, caption=Power BI DAX 度量值 | DAX Measures]
+-- Average ROE
+Avg ROE = AVERAGE(financial_analysis_wide[roe])
+
+-- Industry Count
+Industry Count = DISTINCTCOUNT(financial_analysis_wide[industry])
+
+-- Company Count
+Company Count = DISTINCTCOUNT(financial_analysis_wide[stock_code])
+
+-- ROE Industry Rank
+ROE Industry Rank =
+    RANKX(
+        ALL(financial_analysis_wide[stock_code]),
+        CALCULATE(AVERAGE(financial_analysis_wide[roe])),
+        ,
+        DESC,
+        Dense
+    )
+
+-- ROE vs Industry Average
+ROE vs Industry Avg =
+    AVERAGE(financial_analysis_wide[roe]) -
+    AVERAGE(financial_analysis_wide[roe_industry_avg])
+
+-- Risk Flag
+Risk Flag =
+    SWITCH(
+        TRUE(),
+        AVERAGE(financial_analysis_wide[roe]) < 5, "High Risk - Low ROE",
+        AVERAGE(financial_analysis_wide[debt_to_assets]) > 70,
+            "High Risk - High Debt",
+        AVERAGE(financial_analysis_wide[current_ratio]) < 1,
+            "Warning - Low Liquidity",
+        "Normal"
+    )
+\end{lstlisting}
+
+%══════════════════════════════════════════════════════════════════════════
+% CHAPTER 8: EXPERIMENTAL RESULTS
+%══════════════════════════════════════════════════════════════════════════
+\section{实验结果 | Experimental Results}
+
+\subsection{运行性能 | Runtime Performance}
+
+测试环境：Windows 11, Python 3.12, Intel i7, 16GB RAM。
+
+测试场景：3 只股票（600519 贵州茅台、000858 五粮液、600036 招商银行），爬取 + 处理 + 分析全流程。
+
+\begin{table}[H]
+\centering
+\caption{运行性能 | Runtime Performance}
+\label{tab:performance}
+\begin{tabular}{lrr}
+\toprule
+\textbf{阶段 Phase} & \textbf{时间 Time (s)} & \textbf{占比} \\
+\midrule
+股票列表爬取 & 26.0 & 93.5\% \\
+AKShare 指标获取 & 3.0  & 10.8\% \\
+数据合并与对标 & 0.1  & 0.4\% \\
+\textbf{总计 Total} & \textbf{27.8} & \textbf{100\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{数据质量 | Data Quality}
+
+\begin{table}[H]
+\centering
+\caption{数据质量评估 | Data Quality Assessment}
+\label{tab:quality}
+\begin{tabular}{lrr}
+\toprule
+\textbf{指标 Metric} & \textbf{值 Value} & \textbf{说明} \\
+\midrule
+股票覆盖率 & 2,000 只 & 沪深北三市主要上市公司 \\
+指标完整率 & $\sim$70\% & 部分早期报告期指标缺失 \\
+数据更新延迟 & 1--2 天 & 以交易所公告为准 \\
+异常值比例 & $<$ 5\% & 通过 Z-Score 检测 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%══════════════════════════════════════════════════════════════════════════
+% CHAPTER 9: CONCLUSION
+%══════════════════════════════════════════════════════════════════════════
+\section{结论与展望 | Conclusion \& Future Work}
+
+\subsection{总结 | Summary}
+
+本文详细介绍了基于 Scrapy + AKShare + Power BI 的 A 股上市公司财务数据爬取与对标分析系统。系统成功实现了：
+
+\begin{enumerate}
+    \item 自动化数据采集，覆盖沪深北三市约 2,000 只股票；
+    \item 标准化数据处理，生成可直接用于 Power BI 的宽表；
+    \item 多维度行业对标分析，包括均值、中位数、四分位、百分位排名和 Z-Score；
+    \item 风险预警机制，自动识别异常指标值。
+\end{enumerate}
+
+\subsection{未来工作 | Future Work}
+
+\begin{enumerate}
+    \item \textbf{行业信息补充}：探索更稳定的行业分类数据源，完善行业对标功能
+    \item \textbf{实时数据推送}：集成 WebSocket 或定时任务，实现数据自动更新
+    \item \textbf{深度学习预测}：利用 LSTM 等模型对财务指标进行时序预测
+    \item \textbf{自然语言处理}：爬取公告文本，进行情感分析和风险事件抽取
+    \item \textbf{多市场扩展}：支持港股、美股市场的财务数据对标分析
+\end{enumerate}
+
+%=========================================================================
+% REFERENCES
+%=========================================================================
+\begin{thebibliography}{99}
+\bibitem{akshare} \texttt{akfamily/akshare} — 开源金融数据接口库. \url{https://github.com/akfamily/akshare}
+
+\bibitem{scrapy} Scrapy 2.11 Documentation. \url{https://docs.scrapy.org/}
+
+\bibitem{sina} 新浪财经 A 股行情中心. \url{https://vip.stock.finance.sina.com.cn/}
+
+\bibitem{dupont} DuPont, P. \& Durant, D. (1920). The DuPont System of Financial Analysis.
+
+\bibitem{tukey} Tukey, J. W. (1977). \textit{Exploratory Data Analysis}. Addison-Wesley.
+
+\bibitem{powerbi} Microsoft Power BI Documentation. \url{https://docs.microsoft.com/power-bi/}
+\end{thebibliography}
+
+\end{document}

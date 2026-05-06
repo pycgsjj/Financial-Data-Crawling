@@ -1,0 +1,14 @@
+# Core
+scrapy>=2.11,<3.0
+
+# Data processing
+pandas>=2.0,<3.0
+numpy>=1.24,<2.0
+
+# Crawling
+requests>=2.31,<3.0
+beautifulsoup4>=4.12,<5.0
+lxml>=4.9,<5.0
+
+# Optional: alternate data source
+akshare>=1.15,<2.0
